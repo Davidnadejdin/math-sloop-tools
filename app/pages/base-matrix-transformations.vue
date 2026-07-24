@@ -265,10 +265,11 @@ function resizeMatrix(nextRows, nextCols) {
   commitState(`Изменён размер матрицы: ${nextRows} × ${nextCols}`)
 }
 
-function commitState(description) {
+function commitState(description, operationValues = '') {
   history.value = history.value.slice(0, historyIndex.value + 1)
   history.value.push({
     description,
+    operationValues,
     matrix: cloneMatrix(matrix.value),
     rows: rows.value,
     cols: cols.value,
@@ -386,6 +387,26 @@ function formatCoefficient(value) {
   return value.replace('-', '−')
 }
 
+function rowToText(row) {
+  return `[ ${row.map((cell) => cell.toString()).join('  ')} ]`
+}
+
+function addOperationValues(before, after, target, source, factor) {
+  const factorString = factor.toString()
+  const sign = factorString.startsWith('-') ? '−' : '+'
+  const absolute = factorString.startsWith('-') ? factorString.slice(1) : factorString
+  const multiplier = absolute === '1' ? '' : `${absolute.replace('-', '−')} × `
+  return `${rowToText(before[target])} ${sign} ${multiplier}${rowToText(before[source])} = ${rowToText(after[target])}`
+}
+
+function swapOperationValues(before, first, second) {
+  return `${rowToText(before[first])} ↔ ${rowToText(before[second])}`
+}
+
+function scaleOperationValues(before, after, row, factor) {
+  return `${factor.toString().replace('-', '−')} × ${rowToText(before[row])} = ${rowToText(after[row])}`
+}
+
 function applyAdd() {
   try {
     readMatrixInputs({ normalize: true })
@@ -393,6 +414,7 @@ function applyAdd() {
     if (addTarget.value === addSource.value) throw new Error('Выберите разные строки.')
 
     const factor = Fraction.parse(addFactor.value)
+    const before = cloneMatrix(matrix.value)
     matrix.value[addTarget.value] = matrix.value[addTarget.value].map((cell, col) => (
       cell.add(factor.mul(matrix.value[addSource.value][col]))
     ))
@@ -401,7 +423,10 @@ function applyAdd() {
     const factorString = factor.toString()
     const sign = factorString.startsWith('-') ? '−' : '+'
     const absolute = factorString.startsWith('-') ? factorString.slice(1) : factorString
-    commitState(`${rowName(addTarget.value)} ← ${rowName(addTarget.value)} ${sign} ${formatCoefficient(absolute)}${rowName(addSource.value)}`)
+    commitState(
+      `${rowName(addTarget.value)} ← ${rowName(addTarget.value)} ${sign} ${formatCoefficient(absolute)}${rowName(addSource.value)}`,
+      addOperationValues(before, matrix.value, addTarget.value, addSource.value, factor),
+    )
     showToast('Преобразование применено.')
   } catch (error) {
     showToast(error.message, 'error')
@@ -414,12 +439,16 @@ function applySwap() {
     recordManualStateIfNeeded()
     if (swapFirst.value === swapSecond.value) throw new Error('Выберите разные строки.')
 
+    const before = cloneMatrix(matrix.value)
     [matrix.value[swapFirst.value], matrix.value[swapSecond.value]] = [
       matrix.value[swapSecond.value],
       matrix.value[swapFirst.value],
     ]
     syncMatrixInputs()
-    commitState(`${rowName(swapFirst.value)} ↔ ${rowName(swapSecond.value)}`)
+    commitState(
+      `${rowName(swapFirst.value)} ↔ ${rowName(swapSecond.value)}`,
+      swapOperationValues(before, swapFirst.value, swapSecond.value),
+    )
     showToast('Строки переставлены.')
   } catch (error) {
     showToast(error.message, 'error')
@@ -433,9 +462,13 @@ function applyScale() {
     const factor = Fraction.parse(scaleFactor.value)
     if (factor.isZero()) throw new Error('Элементарное преобразование требует ненулевого множителя.')
 
+    const before = cloneMatrix(matrix.value)
     matrix.value[scaleRow.value] = matrix.value[scaleRow.value].map((cell) => factor.mul(cell))
     syncMatrixInputs()
-    commitState(`${rowName(scaleRow.value)} ← ${formatCoefficient(factor.toString())}${rowName(scaleRow.value)}`)
+    commitState(
+      `${rowName(scaleRow.value)} ← ${formatCoefficient(factor.toString())}${rowName(scaleRow.value)}`,
+      scaleOperationValues(before, matrix.value, scaleRow.value, factor),
+    )
     showToast('Строка умножена.')
   } catch (error) {
     showToast(error.message, 'error')
@@ -453,26 +486,38 @@ function calculateRrefSteps(source) {
     if (pivot === rows.value) continue
 
     if (pivot !== pivotRow) {
+      const before = cloneMatrix(result)
       [result[pivotRow], result[pivot]] = [result[pivot], result[pivotRow]]
-      steps.push({ description: `${rowName(pivotRow)} ↔ ${rowName(pivot)}`, matrix: cloneMatrix(result) })
+      steps.push({
+        description: `${rowName(pivotRow)} ↔ ${rowName(pivot)}`,
+        operationValues: swapOperationValues(before, pivotRow, pivot),
+        matrix: cloneMatrix(result),
+      })
     }
 
     const pivotValue = result[pivotRow][col]
     if (!pivotValue.isOne()) {
       const factor = Fraction.one().div(pivotValue)
+      const before = cloneMatrix(result)
       result[pivotRow] = result[pivotRow].map((cell) => factor.mul(cell))
-      steps.push({ description: `${rowName(pivotRow)} ← ${formatCoefficient(factor.toString())}${rowName(pivotRow)}`, matrix: cloneMatrix(result) })
+      steps.push({
+        description: `${rowName(pivotRow)} ← ${formatCoefficient(factor.toString())}${rowName(pivotRow)}`,
+        operationValues: scaleOperationValues(before, result, pivotRow, factor),
+        matrix: cloneMatrix(result),
+      })
     }
 
     for (let row = 0; row < rows.value; row += 1) {
       if (row === pivotRow || result[row][col].isZero()) continue
       const factor = result[row][col].neg()
+      const before = cloneMatrix(result)
       result[row] = result[row].map((cell, currentCol) => cell.add(factor.mul(result[pivotRow][currentCol])))
       const factorString = factor.toString()
       const sign = factorString.startsWith('-') ? '−' : '+'
       const absolute = factorString.startsWith('-') ? factorString.slice(1) : factorString
       steps.push({
         description: `${rowName(row)} ← ${rowName(row)} ${sign} ${formatCoefficient(absolute)}${rowName(pivotRow)}`,
+        operationValues: addOperationValues(before, result, row, pivotRow, factor),
         matrix: cloneMatrix(result),
       })
     }
@@ -494,7 +539,7 @@ function applyRref() {
 
     steps.forEach((step) => {
       matrix.value = cloneMatrix(step.matrix)
-      commitState(step.description)
+      commitState(step.description, step.operationValues)
     })
     syncMatrixInputs()
     showToast(`RREF построен: ${steps.length} шагов.`)
@@ -631,29 +676,10 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="app-shell">
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">M</div>
-        <div class="brand-copy">
-          <h1>Matrix Lab</h1>
-          <p>Пошаговые элементарные преобразования без округлений</p>
-        </div>
-      </div>
-      <div class="top-actions" aria-label="Основные действия">
-        <button class="btn" type="button" @click="setExample">Пример</button>
-        <button class="btn" type="button" @click="clearMatrix">Очистить</button>
-        <button class="btn danger" type="button" @click="resetAll">Сбросить</button>
-      </div>
-    </header>
-
     <section class="workspace">
       <div class="stack">
         <article class="panel">
           <div class="panel-header">
-            <div class="panel-title">
-              <h2>Матрица</h2>
-              <p>Можно вводить целые числа, десятичные дроби и значения вида 3/7.</p>
-            </div>
             <div class="dimension-controls">
               <div class="dimension-group" aria-label="Количество строк">
                 <span>Строки</span>
@@ -717,12 +743,6 @@ onBeforeUnmount(() => {
         </article>
 
         <article class="panel">
-          <div class="panel-header">
-            <div class="panel-title">
-              <h2>Операция над строками</h2>
-              <p>Выберите одно из трёх элементарных преобразований.</p>
-            </div>
-          </div>
           <div class="panel-body">
             <div class="tabs" role="tablist" aria-label="Вид операции">
               <button class="tab" :class="{ active: activeTab === 'add' }" type="button" role="tab" :aria-selected="activeTab === 'add'" @click="activeTab = 'add'">Прибавить строку</button>
@@ -792,36 +812,43 @@ onBeforeUnmount(() => {
         </article>
       </div>
 
-      <aside class="panel">
-        <div class="panel-header">
-          <div class="panel-title">
-            <h2>История решения</h2>
-            <p>Каждый шаг сохраняется; можно отменять и возвращать действия.</p>
+      <div class="history-sidebar">
+        <aside class="panel">
+          <div class="panel-header">
+            <div class="history-controls">
+              <button class="icon-btn" type="button" aria-label="Отменить" :disabled="historyIndex <= 0" @click="restoreHistory(historyIndex - 1)">↶</button>
+              <button class="icon-btn" type="button" aria-label="Вернуть" :disabled="historyIndex >= history.length - 1" @click="restoreHistory(historyIndex + 1)">↷</button>
+            </div>
           </div>
-          <div class="history-controls">
-            <button class="icon-btn" type="button" aria-label="Отменить" :disabled="historyIndex <= 0" @click="restoreHistory(historyIndex - 1)">↶</button>
-            <button class="icon-btn" type="button" aria-label="Вернуть" :disabled="historyIndex >= history.length - 1" @click="restoreHistory(historyIndex + 1)">↷</button>
+          <div class="panel-body">
+            <div class="history-list">
+              <div v-if="history.length <= 1" class="history-empty">После первого преобразования здесь появятся все шаги решения.</div>
+              <article v-for="entry in historyEntries" v-else :key="entry.index" class="history-item" :class="{ current: entry.index === historyIndex }" @click="restoreHistory(entry.index)">
+                <div class="history-head">
+                  <span class="step-label">{{ entry.index }}</span>
+                  <div class="history-description">
+                    <span class="history-operation">{{ entry.description }}</span>
+                    <span v-if="entry.operationValues" class="history-operation-values">{{ entry.operationValues }}</span>
+                  </div>
+                </div>
+                <div class="history-matrix">
+                  <div v-for="(line, lineIndex) in historyRows(entry)" :key="lineIndex" class="history-row">{{ line }}</div>
+                </div>
+              </article>
+            </div>
+            <div class="history-footer">
+              <button class="btn" type="button" @click="copyHistory">Скопировать шаги</button>
+              <button class="btn danger" type="button" @click="clearHistory">Очистить историю</button>
+            </div>
           </div>
+        </aside>
+
+        <div class="history-primary-actions" aria-label="Основные действия">
+          <button class="btn" type="button" @click="setExample">Пример</button>
+          <button class="btn" type="button" @click="clearMatrix">Очистить</button>
+          <button class="btn danger" type="button" @click="resetAll">Сбросить</button>
         </div>
-        <div class="panel-body">
-          <div class="history-list">
-            <div v-if="history.length <= 1" class="history-empty">После первого преобразования здесь появятся все шаги решения.</div>
-            <article v-for="entry in historyEntries" v-else :key="entry.index" class="history-item" :class="{ current: entry.index === historyIndex }" @click="restoreHistory(entry.index)">
-              <div class="history-head">
-                <span class="step-label">{{ entry.index }}</span>
-                <div class="history-description">{{ entry.description }}</div>
-              </div>
-              <div class="history-matrix">
-                <div v-for="(line, lineIndex) in historyRows(entry)" :key="lineIndex" class="history-row">{{ line }}</div>
-              </div>
-            </article>
-          </div>
-          <div class="history-footer">
-            <button class="btn" type="button" @click="copyHistory">Скопировать шаги</button>
-            <button class="btn danger" type="button" @click="clearHistory">Очистить историю</button>
-          </div>
-        </div>
-      </aside>
+      </div>
     </section>
   </main>
 
@@ -835,17 +862,16 @@ html { scroll-behavior: smooth; }
 body { margin: 0; min-height: 100vh; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: radial-gradient(circle at 8% 8%, rgba(124, 140, 255, .2), transparent 28rem), radial-gradient(circle at 88% 18%, rgba(77, 212, 172, .12), transparent 25rem), linear-gradient(145deg, #080b14 0%, #0a1020 55%, #080b14 100%); color: var(--text); }
 button, input, select { font: inherit; } button { color: inherit; }
 .app-shell { width: min(1440px, calc(100% - 32px)); margin: 0 auto; padding: 30px 0 50px; }
-.topbar, .brand, .top-actions, .dimension-controls, .dimension-group, .switch-label, .panel-header, .btn, .notice, .history-head, .history-controls { display: flex; align-items: center; }
-.topbar { justify-content: space-between; gap: 20px; margin-bottom: 26px; }.brand { gap: 14px; }.brand-mark { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; font-weight: 850; letter-spacing: -.08em; color: #090d18; background: linear-gradient(135deg, var(--accent), #b2bcff 58%, var(--accent-2)); box-shadow: 0 12px 32px rgba(124, 140, 255, .28); }.brand-copy h1 { margin: 0; font-size: clamp(1.25rem, 2.2vw, 1.7rem); letter-spacing: -.035em; }.brand-copy p { margin: 4px 0 0; color: var(--muted); font-size: .9rem; }.top-actions { flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.dimension-controls, .dimension-group, .switch-label, .panel-header, .btn, .notice, .history-head, .history-controls { display: flex; align-items: center; }
 .btn { justify-content: center; gap: 8px; border: 1px solid var(--line); background: rgba(255, 255, 255, .055); border-radius: 12px; padding: 10px 14px; min-height: 42px; cursor: pointer; transition: transform 160ms ease, border-color 160ms ease, background 160ms ease, opacity 160ms ease; font-weight: 700; }.btn:hover:not(:disabled) { transform: translateY(-1px); border-color: rgba(124, 140, 255, .56); background: rgba(124, 140, 255, .12); }.btn:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid rgba(124, 140, 255, .35); outline-offset: 2px; }.btn:disabled, .icon-btn:disabled { opacity: .38; cursor: not-allowed; }.btn.primary { border-color: transparent; background: linear-gradient(135deg, #6f80ff, #8e9cff); color: #070b15; box-shadow: 0 10px 30px rgba(124, 140, 255, .2); }.btn.primary:hover:not(:disabled) { background: linear-gradient(135deg, #7c8cff, #a4afff); }.btn.success { border-color: rgba(77, 212, 172, .28); background: rgba(77, 212, 172, .1); }.btn.danger:hover:not(:disabled) { border-color: rgba(255, 114, 133, .45); background: rgba(255, 114, 133, .1); }.full-width { width: 100%; }
-.workspace { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(330px, .78fr); gap: 20px; align-items: start; }.stack { display: grid; gap: 20px; }.panel { overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); backdrop-filter: blur(18px); box-shadow: var(--shadow); }.panel-header { justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 18px 20px; border-bottom: 1px solid var(--line); }.panel-title h2 { margin: 0; font-size: 1.02rem; letter-spacing: -.015em; }.panel-title p { margin: 5px 0 0; color: var(--muted); font-size: .82rem; line-height: 1.45; }.panel-body { padding: 20px; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(330px, .78fr); gap: 20px; align-items: start; }.stack, .history-sidebar { display: grid; gap: 20px; }.history-primary-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }.panel { overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); backdrop-filter: blur(18px); box-shadow: var(--shadow); }.panel-header { justify-content: flex-end; gap: 16px; flex-wrap: wrap; padding: 18px 20px; border-bottom: 1px solid var(--line); }.panel-body { padding: 20px; }
 .dimension-controls { gap: 10px; flex-wrap: wrap; }.dimension-group { gap: 8px; border: 1px solid var(--line); border-radius: 12px; padding: 5px; background: rgba(255, 255, 255, .045); }.dimension-group span { padding-left: 7px; color: var(--muted); font-size: .78rem; }.icon-btn { width: 32px; height: 32px; border: 0; border-radius: 9px; background: rgba(255, 255, 255, .06); cursor: pointer; transition: background 160ms ease, transform 160ms ease; }.icon-btn:hover:not(:disabled) { background: rgba(124, 140, 255, .18); transform: translateY(-1px); }.dimension-value { min-width: 22px; text-align: center; font-variant-numeric: tabular-nums; font-weight: 800; }.switch-label { gap: 9px; color: var(--muted); font-size: .82rem; cursor: pointer; user-select: none; }.switch-label input { position: absolute; opacity: 0; pointer-events: none; }.switch-track { width: 40px; height: 23px; border: 1px solid var(--line); border-radius: 999px; padding: 3px; background: rgba(255, 255, 255, .12); transition: background 160ms ease; }.switch-knob { display: block; width: 15px; height: 15px; border-radius: 50%; background: #fff; transition: transform 160ms ease; }.switch-label input:checked + .switch-track { background: rgba(77, 212, 172, .38); }.switch-label input:checked + .switch-track .switch-knob { transform: translateX(17px); }
 .matrix-stage { display: grid; place-items: center; min-height: 330px; padding: 28px 16px 22px; overflow-x: auto; }.matrix-wrap { position: relative; display: inline-block; padding: 12px 22px; }.matrix-wrap::before, .matrix-wrap::after { content: ''; position: absolute; top: 4px; bottom: 4px; width: 13px; border: 2px solid rgba(244, 247, 255, .72); pointer-events: none; }.matrix-wrap::before { left: 0; border-right: 0; border-radius: 8px 0 0 8px; }.matrix-wrap::after { right: 0; border-left: 0; border-radius: 0 8px 8px 0; }.matrix-grid { display: grid; gap: 10px; align-items: center; justify-items: center; }.matrix-cell { width: clamp(62px, 8vw, 88px); height: 52px; border: 1px solid var(--line); border-radius: 11px; background: rgba(255, 255, 255, .055); color: var(--text); text-align: center; font-weight: 760; font-variant-numeric: tabular-nums; transition: border-color 140ms ease, background 140ms ease, transform 140ms ease; }.matrix-cell:hover { border-color: rgba(124, 140, 255, .45); }.matrix-cell:focus { background: rgba(124, 140, 255, .09); transform: scale(1.015); }.matrix-cell.invalid { border-color: var(--danger); background: rgba(255, 114, 133, .08); }.matrix-cell.augmented { margin-left: 12px; box-shadow: -10px 0 0 -8px rgba(244, 247, 255, .45); }.matrix-help { padding: 0 18px 20px; color: var(--muted); text-align: center; font-size: .78rem; line-height: 1.5; }
 .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 0 20px 20px; }.metric { min-width: 0; border: 1px solid var(--line); border-radius: 14px; padding: 13px; background: rgba(255, 255, 255, .035); }.metric-label { display: block; margin-bottom: 6px; color: var(--muted); font-size: .72rem; }.metric-value { display: block; overflow-wrap: anywhere; font-size: 1rem; font-weight: 820; }.metric-value.good { color: var(--accent-2); }.metric-value.warn { color: var(--warning); }.metric-value.bad { color: var(--danger); }
 .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 18px; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, .04); }.tab { border: 0; border-radius: 10px; padding: 10px 8px; background: transparent; color: var(--muted); cursor: pointer; font-size: .82rem; font-weight: 760; }.tab.active { background: rgba(124, 140, 255, .17); color: var(--text); box-shadow: inset 0 0 0 1px rgba(124, 140, 255, .22); }.formula-box { margin-bottom: 16px; border: 1px solid rgba(124, 140, 255, .22); border-radius: 14px; padding: 14px; background: rgba(124, 140, 255, .07); text-align: center; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 750; letter-spacing: -.02em; }.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }.form-grid.three { grid-template-columns: repeat(3, 1fr); }.field { display: grid; gap: 7px; }.field label { color: var(--muted); font-size: .75rem; font-weight: 650; }.field select, .field input { width: 100%; min-height: 44px; border: 1px solid var(--line); border-radius: 11px; padding: 9px 11px; background: rgba(255, 255, 255, .055); color: var(--text); }.operation-actions, .history-footer { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }.operation-actions { margin-top: 16px; }.notice { gap: 10px; align-items: flex-start; margin-top: 14px; border: 1px solid rgba(77, 212, 172, .22); border-radius: 13px; padding: 12px 13px; background: rgba(77, 212, 172, .065); color: #c8f8ea; font-size: .78rem; line-height: 1.48; }
-.history-controls { gap: 8px; }.history-list { display: grid; gap: 10px; max-height: 610px; overflow: auto; padding-right: 4px; }.history-empty { border: 1px dashed var(--line); border-radius: 14px; padding: 28px 18px; color: var(--muted); text-align: center; font-size: .83rem; line-height: 1.5; }.history-item { border: 1px solid var(--line); border-radius: 14px; padding: 13px; background: rgba(255, 255, 255, .035); cursor: pointer; transition: border-color 150ms ease, background 150ms ease; }.history-item.current { border-color: rgba(124, 140, 255, .48); background: rgba(124, 140, 255, .09); }.history-head { align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 10px; }.step-label { display: grid; min-width: 24px; height: 24px; place-items: center; border-radius: 8px; background: rgba(124, 140, 255, .14); color: #c8ceff; font-size: .72rem; font-weight: 850; }.history-description { flex: 1; font-size: .8rem; font-weight: 720; line-height: 1.45; }.history-matrix { display: grid; gap: 4px; overflow-x: auto; border-radius: 10px; padding: 8px 10px; background: rgba(0, 0, 0, .18); color: #d8deef; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .72rem; line-height: 1.3; }.history-row { white-space: pre; }.history-footer { margin-top: 16px; }
+.history-controls { gap: 8px; }.history-list { display: grid; gap: 10px; max-height: 610px; overflow: auto; padding-right: 4px; }.history-empty { border: 1px dashed var(--line); border-radius: 14px; padding: 28px 18px; color: var(--muted); text-align: center; font-size: .83rem; line-height: 1.5; }.history-item { border: 1px solid var(--line); border-radius: 14px; padding: 13px; background: rgba(255, 255, 255, .035); cursor: pointer; transition: border-color 150ms ease, background 150ms ease; }.history-item.current { border-color: rgba(124, 140, 255, .48); background: rgba(124, 140, 255, .09); }.history-head { align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 10px; }.step-label { display: grid; min-width: 24px; height: 24px; place-items: center; border-radius: 8px; background: rgba(124, 140, 255, .14); color: #c8ceff; font-size: .72rem; font-weight: 850; }.history-description { display: grid; flex: 1; gap: 3px; font-size: .8rem; line-height: 1.45; }.history-operation { font-weight: 720; }.history-operation-values { overflow-x: auto; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .7rem; white-space: nowrap; }.history-matrix { display: grid; gap: 4px; overflow-x: auto; border-radius: 10px; padding: 8px 10px; background: rgba(0, 0, 0, .18); color: #d8deef; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .72rem; line-height: 1.3; }.history-row { white-space: pre; }.history-footer { margin-top: 16px; }
 .toast { position: fixed; z-index: 20; bottom: 24px; left: 50%; max-width: min(92vw, 560px); translate: -50% 20px; border-radius: 12px; padding: 11px 15px; background: #eaf0ff; color: #10172a; opacity: 0; pointer-events: none; text-align: center; font-weight: 760; box-shadow: 0 16px 50px rgba(0, 0, 0, .35); transition: opacity 180ms ease, translate 180ms ease; }.toast.show { translate: -50% 0; opacity: 1; }.toast.error { background: #ffe8ec; color: #5c1421; }.kbd { display: inline-grid; min-width: 22px; height: 20px; place-items: center; border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; background: rgba(255, 255, 255, .08); color: #dfe5f7; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .68rem; }
 @media (max-width: 980px) { .workspace { grid-template-columns: 1fr; }.history-list { max-height: 480px; } }
-@media (max-width: 680px) { .app-shell { width: min(100% - 20px, 1440px); padding-top: 18px; }.topbar { align-items: flex-start; }.brand-copy p { display: none; }.top-actions { justify-content: flex-start; }.panel-header, .panel-body { padding-right: 14px; padding-left: 14px; }.matrix-stage { min-height: 280px; padding-inline: 6px; }.matrix-cell { width: 62px; height: 48px; }.metrics, .form-grid, .form-grid.three, .operation-actions, .history-footer, .tabs { grid-template-columns: 1fr; }.metrics { padding-inline: 14px; }.tab { padding-inline: 12px; text-align: left; } }
+@media (max-width: 680px) { .app-shell { width: min(100% - 20px, 1440px); padding-top: 18px; }.panel-header, .panel-body { padding-right: 14px; padding-left: 14px; }.matrix-stage { min-height: 280px; padding-inline: 6px; }.matrix-cell { width: 62px; height: 48px; }.metrics, .form-grid, .form-grid.three, .operation-actions, .history-footer, .tabs { grid-template-columns: 1fr; }.metrics { padding-inline: 14px; }.tab { padding-inline: 12px; text-align: left; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; } }
 </style>
