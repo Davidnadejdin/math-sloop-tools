@@ -1,9 +1,11 @@
 <template>
   <main class="home-shell">
-    <NuxtLink class="tool-card" to="/base-matrix-transformations">
-      <h1>Преобразования матриц</h1>
-      <i aria-hidden="true">→</i>
-    </NuxtLink>
+    <div class="tool-grid">
+      <NuxtLink class="tool-card" to="/base-matrix-transformations">
+        <h1>Преобразования матриц</h1>
+        <i aria-hidden="true">→</i>
+      </NuxtLink>
+    </div>
   </main>
 </template>
 
@@ -32,6 +34,13 @@
   padding: 30px 0 50px;
 }
 
+.tool-grid {
+  display: grid;
+  width: min(100%, 820px);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
 .tool-card {
   position: relative;
   display: block;
@@ -45,6 +54,10 @@
   text-decoration: none;
   backdrop-filter: blur(18px);
   transition: transform 160ms ease, border-color 160ms ease, background 160ms ease;
+}
+
+.tool-card:first-child {
+  grid-column: span 2;
 }
 
 .tool-card:hover {
@@ -65,6 +78,14 @@ h1 {
   line-height: 1.3;
 }
 
+.tool-card p {
+  max-width: 27ch;
+  margin: 10px 30px 0 0;
+  color: rgba(244, 247, 255, .66);
+  font-size: .9rem;
+  line-height: 1.45;
+}
+
 .tool-card i {
   position: absolute;
   right: 24px;
@@ -78,6 +99,12 @@ h1 {
   .home-shell {
     width: min(100% - 20px, 1440px);
     padding-top: 18px;
+  }
+
+  .tool-grid,
+  .tool-card:first-child {
+    grid-template-columns: 1fr;
+    grid-column: auto;
   }
 }
 </style>
